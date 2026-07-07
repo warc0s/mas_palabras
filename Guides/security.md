@@ -29,7 +29,7 @@
 ## Uploads
 
 - Import accepts JSON only.
-- The import action enforces a 10 MB limit.
+- The import action enforces a 10 MB limit by reading at most `IMPORT_MAX_BYTES + 1` from the blob with `file.slice` and rejecting larger payloads before parsing. The cap does not rely on the browser-reported `file.size`.
 - Parsing and sanitization happen server-side.
 
 ## Database

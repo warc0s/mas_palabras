@@ -71,6 +71,8 @@ Reason: SQLite `LIKE` is only case-insensitive for ASCII and does not support Un
 - creates or reactivates languages and tags
 - soft-deletes or hard-deletes depending on usage
 
+`createOrReactivateLanguage` and `createOrReactivateTag` return a `CreateSettingsOutcome` with `outcome: "created" | "reactivated" | "already_exists"`. `deleteLanguage` and `deleteTag` return a `DeleteSettingsOutcome` with `outcome: "deactivated" | "deleted"`, the entity `name`, and `wordCount` when soft-deleted. Actions translate these codes into localized flash messages; the service never formats user-facing strings.
+
 ### `lib/quiz.ts`
 
 - `startQuizSession`
@@ -86,6 +88,10 @@ The server derives the question direction from `quizConfigJson`, never from the 
 
 Submit and skip are atomic. The full operation happens inside a Prisma transaction. Session advancement uses `updateMany` with `where: { id, currentIndex }` as compare-and-swap. If another request already advanced the session, the transaction throws `quiz_question_invalid` before double-counting stats.
 
+`getQuizQuestionData` uses the same compare-and-swap pattern when it advances past a word that no longer exists, so two concurrent loads cannot double-increment `currentIndex` and skip a question.
+
+`submitQuizAnswer` and `skipQuizAnswer` return structured outcomes (`QuizSubmitOutcome`, `QuizSkipOutcome`) carrying a `status` and the data needed to build a message. `endActiveQuiz` returns a boolean. None of these functions format user-facing strings; the calling actions translate outcomes through the `feedback` dictionary namespace.
+
 Skip intentionally counts as a failed attempt. Do not change this without updating this guide.
 
 ### `lib/import-export.ts`
@@ -97,6 +103,8 @@ Skip intentionally counts as a failed attempt. Do not change this without updati
 - detects normalized duplicates by language
 - processes every item in its own transaction so one failed item does not roll back the whole import
 
+The upload byte cap is enforced before parsing. `importWordsAction` reads at most `IMPORT_MAX_BYTES + 1` from the blob with `file.slice` and rejects the upload if the decoded text exceeds the limit, so `JSON.parse` never receives unbounded input regardless of the browser-reported `file.size`.
+
 ## Redirect Feedback
 
 Operation feedback travels through query string parameters.
@@ -107,6 +115,8 @@ Pattern:
 2. it invalidates cache with `revalidatePath` when needed
 3. it redirects with `status` and `message`
 4. the page renders `FlashBanner`
+
+All flash messages are localized. Each server action reads the active dictionary with `getDictionary()` and builds the message (and decides the `status` type) from the structured outcome returned by the service, never by inspecting message text. Copy lives under the `feedback` namespace of each locale in `lib/i18n.ts`.
 
 ## Redirects and `try/catch`
 

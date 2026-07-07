@@ -4,12 +4,22 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { redirectWithFlash } from "@/lib/flash";
+import { getDictionary } from "@/lib/i18n";
+import type { Dictionary } from "@/lib/i18n";
 import { processImport } from "@/lib/import-export";
 import type { ImportResult } from "@/lib/types";
 import { createWord, updateWord, deleteWord, bulkDeleteWords } from "@/lib/words";
 import { wordSchema } from "@/lib/validators";
 
+// Hard cap on the bytes we read into memory for import. The browser-reported
+// file.size is untrusted; file.slice() reads at most this many bytes from the
+// actual blob, so JSON.parse can never receive unbounded input.
+const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
+
 export async function createWordAction(formData: FormData) {
+  const dictionary = await getDictionary();
+  const t = dictionary.feedback;
+
   const parsed = wordSchema.safeParse({
     englishWord: formData.get("englishWord"),
     translation: formData.get("translation"),
@@ -19,22 +29,25 @@ export async function createWordAction(formData: FormData) {
   });
 
   if (!parsed.success) {
-    redirectWithFlash("/maspalabras", "error", "Review the form fields.");
+    redirectWithFlash("/maspalabras", "error", t.reviewFields);
   }
 
   try {
     await createWord(parsed.data);
   } catch (error) {
-    redirectWithFlash("/maspalabras", "error", mapWordError(error));
+    redirectWithFlash("/maspalabras", "error", mapWordError(t, error));
   }
 
   revalidatePath("/");
   revalidatePath("/verpalabras");
   revalidatePath("/maspalabras");
-  redirectWithFlash("/verpalabras", "success", "Word added successfully.");
+  redirectWithFlash("/verpalabras", "success", t.wordAdded);
 }
 
 export async function updateWordAction(formData: FormData) {
+  const dictionary = await getDictionary();
+  const t = dictionary.feedback;
+
   const wordId = Number(formData.get("wordId"));
   const parsed = wordSchema.safeParse({
     englishWord: formData.get("englishWord"),
@@ -45,74 +58,83 @@ export async function updateWordAction(formData: FormData) {
   });
 
   if (!Number.isInteger(wordId) || !parsed.success) {
-    redirectWithFlash("/verpalabras", "error", "The word could not be updated.");
+    redirectWithFlash("/verpalabras", "error", t.wordNotUpdated);
   }
 
   try {
     await updateWord(wordId, parsed.data);
   } catch (error) {
-    redirectWithFlash(`/edit/${wordId}`, "error", mapWordError(error));
+    redirectWithFlash(`/edit/${wordId}`, "error", mapWordError(t, error));
   }
 
   revalidatePath("/");
   revalidatePath("/verpalabras");
   revalidatePath(`/edit/${wordId}`);
-  redirectWithFlash("/verpalabras", "success", "Word updated successfully.");
+  redirectWithFlash("/verpalabras", "success", t.wordUpdated);
 }
 
 export async function deleteWordAction(wordId: number) {
+  const dictionary = await getDictionary();
+  const t = dictionary.feedback;
+
   try {
     await deleteWord(wordId);
   } catch {
-    redirectWithFlash("/verpalabras", "error", "The word could not be deleted.");
+    redirectWithFlash("/verpalabras", "error", t.wordNotDeleted);
   }
 
   revalidatePath("/");
   revalidatePath("/verpalabras");
-  redirectWithFlash("/verpalabras", "success", "Word deleted successfully.");
+  redirectWithFlash("/verpalabras", "success", t.wordDeleted);
 }
 
 const bulkDeleteSchema = z.array(z.number().int().positive());
 
 export async function bulkDeleteWordsAction(wordIds: number[]) {
+  const dictionary = await getDictionary();
+  const t = dictionary.feedback;
+
   const parsed = bulkDeleteSchema.safeParse(wordIds);
   if (!parsed.success) {
-    redirectWithFlash("/verpalabras", "error", "The word selection is not valid.");
+    redirectWithFlash("/verpalabras", "error", t.selectionInvalid);
   }
 
   const validIds = parsed.data;
   if (validIds.length === 0) {
-    redirectWithFlash("/verpalabras", "warning", "No words were selected.");
+    redirectWithFlash("/verpalabras", "warning", t.noneSelected);
   }
 
   const deleted = await bulkDeleteWords(validIds);
   revalidatePath("/");
   revalidatePath("/verpalabras");
-  redirectWithFlash(
-    "/verpalabras",
-    "success",
-    `${deleted} ${deleted === 1 ? "word" : "words"} deleted.`,
-  );
+  redirectWithFlash("/verpalabras", "success", t.bulkDeleted(deleted));
 }
 
 export async function importWordsAction(formData: FormData) {
+  const dictionary = await getDictionary();
+  const t = dictionary.feedback;
+
   const file = formData.get("file");
   const overwriteDuplicates = formData.get("overwriteDuplicates");
   const createMissing = formData.get("createMissing");
 
   if (!(file instanceof File) || file.size === 0) {
-    redirectWithFlash("/import_words", "error", "Select a JSON file.");
+    redirectWithFlash("/import_words", "error", t.importSelectFile);
   }
 
-  if (file.size > 10 * 1024 * 1024) {
-    redirectWithFlash("/import_words", "error", "The file is too large.");
+  // file.slice reads at most IMPORT_MAX_BYTES + 1 from the actual blob. If the
+  // file is larger, the decoded text length exceeds IMPORT_MAX_BYTES and we
+  // reject before JSON.parse. This bounds memory regardless of file.size.
+  const text = await file.slice(0, IMPORT_MAX_BYTES + 1).text();
+  if (text.length > IMPORT_MAX_BYTES) {
+    redirectWithFlash("/import_words", "error", t.importFileTooLarge);
   }
 
   let data: unknown;
   try {
-    data = JSON.parse(await file.text());
+    data = JSON.parse(text);
   } catch {
-    redirectWithFlash("/import_words", "error", "The file does not contain valid JSON.");
+    redirectWithFlash("/import_words", "error", t.importInvalidJson);
   }
 
   let result: ImportResult;
@@ -123,7 +145,7 @@ export async function importWordsAction(formData: FormData) {
       createMissing === "skip" ? "skip" : "create",
     );
   } catch {
-    redirectWithFlash("/import_words", "error", "The file could not be processed.");
+    redirectWithFlash("/import_words", "error", t.importNotProcessed);
   }
 
   revalidatePath("/");
@@ -132,25 +154,25 @@ export async function importWordsAction(formData: FormData) {
   redirectWithFlash(
     "/verpalabras",
     "success",
-    `Import completed: ${result.success} ok, ${result.skipped} skipped, ${result.errors} with errors.`,
+    t.importCompleted(result.success, result.skipped, result.errors),
   );
 }
 
-function mapWordError(error: unknown): string {
+function mapWordError(t: Dictionary["feedback"], error: unknown): string {
   if (!(error instanceof Error)) {
-    return "An unexpected error occurred.";
+    return t.errUnexpected;
   }
 
   switch (error.message) {
     case "duplicate_word":
-      return "The word already exists in this language.";
+      return t.errDuplicate;
     case "language_not_found":
-      return "The selected language does not exist or is inactive.";
+      return t.errLanguageMissing;
     case "tag_not_found":
-      return "The selected tag does not exist or is inactive.";
+      return t.errTagMissing;
     case "word_not_found":
-      return "The word does not exist.";
+      return t.errWordMissing;
     default:
-      return "An unexpected error occurred.";
+      return t.errUnexpected;
   }
 }
