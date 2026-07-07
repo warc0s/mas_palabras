@@ -1,5 +1,15 @@
 import { prisma } from "@/lib/prisma";
 
+export type CreateSettingsOutcome = {
+  outcome: "created" | "reactivated" | "already_exists";
+};
+
+export type DeleteSettingsOutcome = {
+  outcome: "deactivated" | "deleted";
+  name: string;
+  wordCount?: number;
+};
+
 export async function getActiveLanguages() {
   return prisma.language.findMany({
     where: { active: true },
@@ -14,7 +24,7 @@ export async function getActiveTags() {
   });
 }
 
-export async function createOrReactivateLanguage(name: string): Promise<string> {
+export async function createOrReactivateLanguage(name: string): Promise<CreateSettingsOutcome> {
   const existing = await prisma.language.findUnique({
     where: { language: name },
   });
@@ -25,18 +35,18 @@ export async function createOrReactivateLanguage(name: string): Promise<string> 
         where: { id: existing.id },
         data: { active: true },
       });
-      return `Language "${name}" reactivated successfully.`;
+      return { outcome: "reactivated" };
     }
-    return `Language "${name}" already exists.`;
+    return { outcome: "already_exists" };
   }
 
   await prisma.language.create({
     data: { language: name, active: true },
   });
-  return `Language "${name}" added successfully.`;
+  return { outcome: "created" };
 }
 
-export async function createOrReactivateTag(name: string): Promise<string> {
+export async function createOrReactivateTag(name: string): Promise<CreateSettingsOutcome> {
   const existing = await prisma.tag.findUnique({
     where: { tag: name },
   });
@@ -47,18 +57,18 @@ export async function createOrReactivateTag(name: string): Promise<string> {
         where: { id: existing.id },
         data: { active: true },
       });
-      return `Tag "${name}" reactivated successfully.`;
+      return { outcome: "reactivated" };
     }
-    return `Tag "${name}" already exists.`;
+    return { outcome: "already_exists" };
   }
 
   await prisma.tag.create({
     data: { tag: name, active: true },
   });
-  return `Tag "${name}" added successfully.`;
+  return { outcome: "created" };
 }
 
-export async function deleteLanguage(languageId: number): Promise<string> {
+export async function deleteLanguage(languageId: number): Promise<DeleteSettingsOutcome> {
   const language = await prisma.language.findUnique({
     where: { id: languageId },
   });
@@ -76,16 +86,16 @@ export async function deleteLanguage(languageId: number): Promise<string> {
       where: { id: languageId },
       data: { active: false },
     });
-    return `Language "${language.language}" deactivated. The ${wordCount} associated words are kept.`;
+    return { outcome: "deactivated", name: language.language, wordCount };
   }
 
   await prisma.language.delete({
     where: { id: languageId },
   });
-  return `Language "${language.language}" deleted completely.`;
+  return { outcome: "deleted", name: language.language };
 }
 
-export async function deleteTag(tagId: number): Promise<string> {
+export async function deleteTag(tagId: number): Promise<DeleteSettingsOutcome> {
   const tag = await prisma.tag.findUnique({
     where: { id: tagId },
   });
@@ -103,11 +113,11 @@ export async function deleteTag(tagId: number): Promise<string> {
       where: { id: tagId },
       data: { active: false },
     });
-    return `Tag "${tag.tag}" deactivated. The ${wordCount} associated words are kept.`;
+    return { outcome: "deactivated", name: tag.tag, wordCount };
   }
 
   await prisma.tag.delete({
     where: { id: tagId },
   });
-  return `Tag "${tag.tag}" deleted completely.`;
+  return { outcome: "deleted", name: tag.tag };
 }

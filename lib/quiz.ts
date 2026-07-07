@@ -27,6 +27,16 @@ type QuizConfig = {
 
 type ResolvedDirection = "to_spanish" | "to_original";
 
+// Structured outcomes so server actions can build translated messages and
+// decide the flash type from a status flag instead of from message text.
+export type QuizSubmitOutcome =
+  | { status: "finished"; correct: number; total: number; accuracy: number }
+  | { status: "answered"; isCorrect: boolean; correctAnswer: string };
+
+export type QuizSkipOutcome =
+  | { status: "finished"; correct: number; total: number; accuracy: number }
+  | { status: "skipped" };
+
 export function shuffle<T>(arr: readonly T[]): T[] {
   const copy = [...arr];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -167,10 +177,21 @@ export async function getQuizQuestionData() {
   });
 
   if (!word) {
-    await prisma.quizSession.update({
-      where: { id: session.id },
-      data: { currentIndex: { increment: 1 } },
+    // Compare-and-swap on currentIndex. If another concurrent load already
+    // advanced the session, count === 0 and we just refetch without
+    // double-incrementing (which would skip a question). Same CAS pattern as
+    // advanceSessionTx for submit/skip.
+    const atEnd = session.currentIndex + 1 >= wordIds.length;
+    const result = await prisma.quizSession.updateMany({
+      where: { id: session.id, currentIndex: session.currentIndex },
+      data: {
+        currentIndex: { increment: 1 },
+        isCompleted: atEnd,
+      },
     });
+    if (result.count === 0) {
+      // Another request advanced; nothing to do but refetch.
+    }
     return getQuizQuestionData();
   }
 
@@ -194,7 +215,7 @@ export async function submitQuizAnswer(input: {
   answer: string;
   wordId: number;
   sessionId: string;
-}) {
+}): Promise<QuizSubmitOutcome> {
   const cookieStore = await cookies();
   const cookieSessionId = cookieStore.get(QUIZ_COOKIE_NAME)?.value;
 
@@ -249,24 +270,25 @@ export async function submitQuizAnswer(input: {
   });
   const finished = !updated || updated.isCompleted;
   if (finished) {
-    const summary = await finalizeQuizSummary(outcome.sessionId);
+    await clearQuizCookie();
     return {
-      finished: true,
-      message: summary,
+      status: "finished",
+      correct: updated?.correctAnswers ?? 0,
+      total: updated?.totalQuestions ?? 0,
+      accuracy: getAccuracy(updated?.totalQuestions ?? 0, updated?.correctAnswers ?? 0),
     };
   }
 
   return {
-    finished: false,
-    message: outcome.isCorrect
-      ? "Correct. Excellent work."
-      : `Incorrect. The correct answer was: "${outcome.correctAnswer}"`,
+    status: "answered",
+    isCorrect: outcome.isCorrect,
+    correctAnswer: outcome.correctAnswer,
   };
 }
 
 // Design decision (Bug 21): skip counts as a failed attempt and degrades accuracy.
 // Documented in Guides/backend.md. Do not change without updating the guide.
-export async function skipQuizAnswer(input: { wordId: number; sessionId: string }) {
+export async function skipQuizAnswer(input: { wordId: number; sessionId: string }): Promise<QuizSkipOutcome> {
   const cookieStore = await cookies();
   const cookieSessionId = cookieStore.get(QUIZ_COOKIE_NAME)?.value;
 
@@ -315,24 +337,23 @@ export async function skipQuizAnswer(input: { wordId: number; sessionId: string 
   });
   const finished = !updated || updated.isCompleted;
   if (finished) {
-    const summary = await finalizeQuizSummary(outcome.sessionId);
+    await clearQuizCookie();
     return {
-      finished: true,
-      message: summary,
+      status: "finished",
+      correct: updated?.correctAnswers ?? 0,
+      total: updated?.totalQuestions ?? 0,
+      accuracy: getAccuracy(updated?.totalQuestions ?? 0, updated?.correctAnswers ?? 0),
     };
   }
 
-  return {
-    finished: false,
-    message: "Question skipped.",
-  };
+  return { status: "skipped" };
 }
 
-export async function endActiveQuiz() {
+export async function endActiveQuiz(): Promise<boolean> {
   const session = await getActiveQuizSession();
   if (!session) {
     await clearQuizCookie();
-    return null;
+    return false;
   }
 
   if (!session.isCompleted) {
@@ -343,7 +364,7 @@ export async function endActiveQuiz() {
   }
 
   await clearQuizCookie();
-  return "Quiz terminado.";
+  return true;
 }
 
 export async function advanceSessionTx(
@@ -379,21 +400,6 @@ async function finalizeQuizSession(sessionId: number) {
     data: { isCompleted: true },
   });
   await clearQuizCookie();
-}
-
-async function finalizeQuizSummary(sessionId: number) {
-  const session = await prisma.quizSession.findUnique({
-    where: { id: sessionId },
-  });
-
-  if (!session) {
-    await clearQuizCookie();
-    return "Quiz completado.";
-  }
-
-  await clearQuizCookie();
-  const accuracy = getAccuracy(session.totalQuestions, session.correctAnswers);
-  return `Quiz completed. You answered ${session.correctAnswers}/${session.totalQuestions} correctly (${accuracy.toFixed(1)}%).`;
 }
 
 function parseWordIds(raw: string): number[] {

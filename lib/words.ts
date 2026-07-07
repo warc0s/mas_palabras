@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getAccuracy, needsPractice, practicePriority } from "@/lib/word-metrics";
 import { normalizeText } from "@/lib/text";
-import type { SortBy, WordWithRelations } from "@/lib/types";
+import type { SortBy } from "@/lib/types";
 
 type WordInput = {
   englishWord: string;
@@ -75,7 +75,7 @@ export async function listWords(filters: WordFilters) {
   const perPage = Math.min(Math.max(filters.perPage ?? 25, 1), 100);
   const sortBy = filters.sortBy ?? "english_word";
 
-  const words = (await prisma.word.findMany({
+  const words = await prisma.word.findMany({
     where: {
       ...(filters.languageId ? { languageId: filters.languageId } : {}),
       ...(filters.tagId ? { tagId: filters.tagId } : {}),
@@ -84,7 +84,7 @@ export async function listWords(filters: WordFilters) {
       language: true,
       tag: true,
     },
-  })) as WordWithRelations[];
+  });
 
   const filteredWords = normalizedSearch
     ? words.filter((word) => {
@@ -118,7 +118,6 @@ export async function listWords(filters: WordFilters) {
         return left.englishWord.localeCompare(right.englishWord, "es");
     }
   });
-
   const totalWords = sortedWords.length;
   const totalPages = totalWords === 0 ? 1 : Math.ceil(totalWords / perPage);
   const safePage = Math.min(page, totalPages);
@@ -133,7 +132,13 @@ export async function listWords(filters: WordFilters) {
   };
 }
 
-function compareAccuracy(first: WordWithRelations, second: WordWithRelations) {
+type AccuracyComparable = {
+  timesPracticed: number;
+  timesCorrect: number;
+  englishWord: string;
+};
+
+function compareAccuracy(first: AccuracyComparable, second: AccuracyComparable) {
   const firstAccuracy = getAccuracy(first.timesPracticed, first.timesCorrect);
   const secondAccuracy = getAccuracy(second.timesPracticed, second.timesCorrect);
   return firstAccuracy - secondAccuracy || first.englishWord.localeCompare(second.englishWord, "es");
@@ -224,13 +229,13 @@ export async function bulkDeleteWords(wordIds: number[]) {
 }
 
 export async function exportWords() {
-  const words = (await prisma.word.findMany({
+  const words = await prisma.word.findMany({
     include: {
       language: true,
       tag: true,
     },
     orderBy: { englishWord: "asc" },
-  })) as WordWithRelations[];
+  });
 
   return words.map((word) => ({
     id: word.id,

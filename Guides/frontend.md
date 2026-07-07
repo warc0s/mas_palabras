@@ -39,7 +39,10 @@
 - The active locale is stored in the `mas-palabras-locale` cookie.
 - `RootLayout` reads the locale server-side and sets `<html lang>`.
 - New visible interface copy should be added to `lib/i18n.ts` instead of being hardcoded in pages.
+- Server-action flash messages live under the `feedback` namespace of each locale; actions call `getDictionary()` to translate them.
 - Domain values such as a saved language name or tag name are user data and should not be translated.
+
+Because `app/error.tsx` is a client error boundary, it cannot import `lib/i18n.ts` (which depends on `next/headers`). It keeps a small inline copy of the 500-page strings and reads the locale cookie client-side after mount. Keep that inline copy in sync with the `error` namespace when the wording changes.
 
 ## Visual Direction
 
@@ -68,5 +71,5 @@ Avoid inline SVG data URLs inside `@apply` rules. Tailwind can break on arbitrar
 - Mobile navigation exposes `aria-controls`, `aria-expanded`, closes on Escape/backdrop, and restores focus.
 - Desktop, mobile, and footer navigation set `aria-current="page"`.
 - Filter inputs in `/verpalabras` have accessible labels.
-- `app/error.tsx` logs the error in `useEffect` and shows `error.digest` when present.
+- `app/error.tsx` logs the error in `useEffect`, renders localized 500-page copy from the locale cookie, and shows `error.digest` when present.
 - `components/words-table.tsx` still uses `window.confirm` for deletes. Replace it with an accessible `ConfirmDialog` before treating deletion UX as finished.

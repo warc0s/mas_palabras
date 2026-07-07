@@ -21,7 +21,7 @@ The current HTTP surface supports the app itself: forms, redirects, and JSON dow
 - ends the active quiz session if one exists
 - rejects requests with 403 when `sec-fetch-site` is `cross-site` or `same-site`
 - clears the quiz cookie
-- redirects to `/quiz` with an informational message
+- redirects to `/quiz` with a localized informational message
 
 ## Important Note
 
